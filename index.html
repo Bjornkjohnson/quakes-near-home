@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quakes Near Home</title>
+<meta name="description" content="Live USGS earthquakes we would likely feel at home in Fairfax, Los Angeles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<style>
+  /* Layout: one narrow column. Status card, then a map centered on home, then a short list. */
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --fg: #17202b;
+    --muted: #5d6877;
+    --line: #dfe3e9;
+    --ring: #cfd6df;
+    --calm: #2f8f5b;
+    --low: #3c6fd8;
+    --warn: #d08a10;
+    --bad: #d2412f;
+    --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-display: "Newsreader", Georgia, "Times New Roman", serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f141a; --panel: #171e27; --fg: #e8edf3; --muted: #9aa6b4; --line: #2a3441; --ring: #2f3a48; --calm: #4cbb7f; --low: #6f9bff; --warn: #f0aa37; --bad: #ff6b57; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 var(--font-body); }
+  .page { max-width: 640px; margin: 0 auto; padding-block: max(24px, env(safe-area-inset-top, 0px)) max(40px, env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 24px; }
+
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .eyebrow { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .refresh { font: 500 13px var(--font-body); color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .refresh:hover { color: var(--fg); border-color: var(--muted); }
+  .refresh:focus-visible { outline: 2px solid var(--low); outline-offset: 2px; }
+  .refresh[disabled] { opacity: 0.6; cursor: default; }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--calm); }
+  .live-dot.stale { background: var(--warn); }
+
+  .status { display: flex; gap: 20px; align-items: center; padding: 20px; background: var(--panel); border: 1px solid var(--line); border-left: 6px solid var(--calm); border-radius: 14px; }
+  .status.lv-low { border-left-color: var(--low); }
+  .status.lv-warn { border-left-color: var(--warn); }
+  .status.lv-bad { border-left-color: var(--bad); }
+  .badge { flex: none; width: 92px; height: 92px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; background: var(--calm); line-height: 1; }
+  .badge small { font-size: 11px; letter-spacing: 0.08em; opacity: 0.9; }
+  .badge b { font: 500 36px var(--font-display); font-variant-numeric: tabular-nums; }
+  .badge.quiet b { font: 600 16px var(--font-body); }
+  .words { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .head { margin: 0; font: 500 26px/1.2 var(--font-display); text-wrap: balance; }
+  .sub { margin: 0; color: var(--muted); }
+  .sub b { color: var(--fg); font-weight: 500; }
+
+  .map { position: relative; width: 100%; max-width: 560px; margin: 0 auto; min-height: 300px; }
+  .map svg { display: block; width: 100%; height: auto; }
+  .ring { fill: none; stroke: var(--ring); }
+  .ringlabel { fill: var(--muted); font: 11px var(--font-body); }
+  .place { fill: var(--muted); font: 12px var(--font-body); }
+  .placedot { fill: var(--ring); }
+  .home { fill: var(--fg); }
+  .homelabel { fill: var(--fg); font: 600 13px var(--font-body); }
+  .qlabel { fill: var(--fg); font: 600 13px var(--font-body); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+  .dot { cursor: pointer; stroke: var(--bg); stroke-width: 1.5; }
+  .tip { position: absolute; pointer-events: none; z-index: 2; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 20px rgb(0 0 0 / 0.14); border-radius: 10px; padding: 8px 12px; font-size: 13px; max-width: 240px; display: flex; flex-direction: column; gap: 2px; }
+  .tip span { color: var(--muted); }
+
+  .key { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .key i { display: inline-block; border-radius: 50%; }
+
+  h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .mag { justify-self: start; min-width: 46px; text-align: center; padding: 3px 0; border-radius: 999px; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .where { min-width: 0; display: flex; flex-direction: column; }
+  .where a { color: inherit; text-decoration: none; font-weight: 500; }
+  .where a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .where span { font-size: 13px; color: var(--muted); }
+  .km { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  .foot { margin: 0; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.5; }
+  .foot a { color: inherit; }
+  .error { margin: 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--warn); color: var(--fg); background: var(--panel); font-size: 14px; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 460px) {
+    .status { flex-direction: column; align-items: flex-start; }
+    .head { font-size: 23px; }
+    .list li { grid-template-columns: 46px 1fr auto; gap: 10px; }
+    .km { font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="topbar">
+    <p class="eyebrow">Quakes near home · Fairfax, LA</p>
+    <button class="refresh" id="refresh" type="button"><span class="live-dot" id="live-dot"></span><span id="updated">Loading…</span></button>
+  </div>
+
+  <p class="error" id="error" hidden></p>
+
+  <section class="status" id="status" aria-live="polite">
+    <div class="badge quiet" id="badge"><b>…</b></div>
+    <div class="words">
+      <p class="head" id="head">Checking USGS…</p>
+      <p class="sub" id="sub"></p>
+    </div>
+  </section>
+
+  <section aria-label="Map of quakes around home">
+    <div class="map" id="map"></div>
+    <div class="key" aria-hidden="true">
+      <span><i style="width:14px;height:14px;background:var(--bad)"></i>Magnitude 5+</span>
+      <span><i style="width:11px;height:11px;background:var(--warn)"></i>Magnitude 4</span>
+      <span><i style="width:8px;height:8px;background:var(--low)"></i>Magnitude 2 to 3</span>
+      <span><i style="width:8px;height:8px;background:var(--low);opacity:.35"></i>Older than a day</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Quakes we likely felt, past 30 days</h2>
+    <ul class="list" id="list"></ul>
+  </section>
+
+  <p class="foot">Shows only quakes close enough for their size to feel in Fairfax: magnitude 2 within 15 km, 3 within 40 km, 4 within 80 km, 5 within 150 km, 6 or more within 400 km. A rough guide; depth and local ground change what you feel. Live data from the <a href="https://earthquake.usgs.gov/earthquakes/map/" target="_blank" rel="noopener">USGS</a>, checked at most once a minute.</p>
+</main>
+
+<script>
+(() => {
+  const HOME = { lat: 34.078, lon: -118.361 };           // Fairfax, Los Angeles
+  const MIN_INTERVAL_MS = 60 * 1000;                     // never ask USGS more than once a minute
+  const CACHE_KEY = 'quakes-near-home:v1';
+  const TZ = 'America/Los_Angeles';
+  const reach = (m) => (m < 3 ? 15 : m < 4 ? 40 : m < 5 ? 80 : m < 6 ? 150 : 400);
+  const PLACES = [
+    ['Downtown', 34.050, -118.250], ['Santa Monica', 34.019, -118.491], ['LAX', 33.942, -118.408],
+    ['Pasadena', 34.148, -118.144], ['Burbank', 34.181, -118.309], ['Long Beach', 33.770, -118.194],
+    ['Malibu', 34.026, -118.780], ['Anaheim', 33.836, -117.914], ['Thousand Oaks', 34.171, -118.838],
+    ['Santa Clarita', 34.392, -118.543], ['Riverside', 33.953, -117.396], ['Ventura', 34.275, -119.229],
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const toKm = (lat, lon) => ({
+    east: (lon - HOME.lon) * 111.32 * Math.cos(HOME.lat * Math.PI / 180),
+    north: (lat - HOME.lat) * 110.57,
+  });
+  const distance = (lat, lon) => {
+    const r = Math.PI / 180, a = Math.sin((lat - HOME.lat) * r / 2) ** 2 + Math.cos(HOME.lat * r) * Math.cos(lat * r) * Math.sin((lon - HOME.lon) * r / 2) ** 2;
+    return 6371 * 2 * Math.asin(Math.sqrt(a));
+  };
+  const color = (m) => (m >= 5 ? 'var(--bad)' : m >= 4 ? 'var(--warn)' : 'var(--low)');
+  const level = (m) => (m >= 5 ? 'bad' : m >= 4 ? 'warn' : 'low');
+  const shortPlace = (p) => (p || 'Unknown location').replace(/, CA$/, '');
+  const fresh = (t) => Date.now() - t < 86400000;
+
+  const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d);
+  const clock = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+  const dateFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' });
+  const when = (t) => {
+    const d = new Date(t), now = new Date();
+    if (dayKey(d) === dayKey(now)) return `today at ${clock.format(d)}`;
+    if (dayKey(d) === dayKey(new Date(now - 86400000))) return `yesterday at ${clock.format(d)}`;
+    return `${dateFmt.format(d)}, ${Math.max(2, Math.round((now - d) / 86400000))} days ago`;
+  };
+
+  // ---- Fetching, with a cache so reloads and extra tabs don't hit USGS more than once a minute ----
+  const readCache = () => { try { return JSON.parse(localStorage.getItem(CACHE_KEY)); } catch { return null; } };
+  const writeCache = (v) => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(v)); } catch {} };
+  let inFlight = null;
+
+  function queryUrl() {
+    const start = new Date(Date.now() - 30 * 86400000);
+    start.setUTCMinutes(0, 0, 0);                         // hour-rounded so everyone shares the USGS cache
+    const p = new URLSearchParams({ format: 'geojson', latitude: HOME.lat, longitude: HOME.lon, maxradiuskm: 400, minmagnitude: 2, orderby: 'time', starttime: start.toISOString().slice(0, 19) });
+    return `https://earthquake.usgs.gov/fdsnws/event/1/query?${p}`;
+  }
+
+  async function load({ force = false } = {}) {
+    const cached = readCache();
+    if (cached && Date.now() - cached.fetchedAt < MIN_INTERVAL_MS) { render(cached); return; }
+    if (cached && !force) render(cached);                 // show what we have while fetching
+    if (inFlight) return inFlight;
+    $('refresh').disabled = true;
+    inFlight = (async () => {
+      try {
+        const res = await fetch(queryUrl(), { cache: 'default' });
+        if (!res.ok) throw new Error(`USGS answered ${res.status}`);
+        const json = await res.json();
+        const quakes = json.features.filter((f) => f.properties.mag != null).map((f) => {
+          const [lon, lat] = f.geometry.coordinates;
+          return { id: f.id, mag: +f.properties.mag, t: f.properties.time, place: f.properties.place, url: f.properties.url, alert: f.properties.alert || '', lat, lon };
+        });
+        const data = { fetchedAt: Date.now(), quakes };
+        writeCache(data);
+        $('error').hidden = true;
+        render(data);
+      } catch (e) {
+        const msg = cached ? `Couldn't reach USGS just now (${e.message}). Showing data from ${clock.format(new Date(cached.fetchedAt))}.` : `Couldn't reach USGS (${e.message}). Check your connection and press Refresh.`;
+        $('error').textContent = msg;
+        $('error').hidden = false;
+        if (!cached) { $('head').textContent = 'No data yet.'; $('updated').textContent = 'Refresh'; }
+      } finally {
+        inFlight = null;
+        $('refresh').disabled = false;
+      }
+    })();
+    return inFlight;
+  }
+
+  // ---- Drawing ----
+  let lastData = null;
+  function render(data) {
+    lastData = data;
+    const felt = data.quakes
+      .map((q) => ({ ...q, km: Math.round(distance(q.lat, q.lon)), ...toKm(q.lat, q.lon) }))
+      .filter((q) => q.km <= reach(q.mag))
+      .sort((a, b) => b.t - a.t);
+
+    const ageMin = Math.round((Date.now() - data.fetchedAt) / 60000);
+    $('updated').textContent = ageMin < 1 ? `Live · updated ${clock.format(new Date(data.fetchedAt))}` : `Updated ${clock.format(new Date(data.fetchedAt))} · Refresh`;
+    $('live-dot').classList.toggle('stale', ageMin >= 5);
+
+    drawStatus(felt);
+    drawMap(felt);
+    drawList(felt);
+  }
+
+  function drawStatus(felt) {
+    const day = felt.filter((q) => fresh(q.t));
+    const status = $('status'), badge = $('badge'), head = $('head'), sub = $('sub');
+    sub.replaceChildren();
+    const add = (text, bold) => { const n = bold ? document.createElement('b') : document.createTextNode(text); if (bold) n.textContent = text; sub.append(n); };
+
+    if (day.length) {
+      const q = day.reduce((a, b) => (b.mag > a.mag ? b : a));
+      status.className = `status lv-${level(q.mag)}`;
+      badge.className = 'badge';
+      badge.style.background = color(q.mag);
+      badge.innerHTML = '<small>MAG</small><b></b>';
+      badge.querySelector('b').textContent = q.mag.toFixed(1);
+      head.textContent = `We likely felt a quake ${when(q.t)}.`;
+      add('Magnitude '); add(q.mag.toFixed(1), true); add(', '); add(`${q.km} km`, true); add(` from home, ${shortPlace(q.place)}.`);
+      const dmg = { green: ' USGS expects little or no damage.', yellow: ' USGS says some damage is possible.', orange: ' USGS expects serious damage nearby.', red: ' USGS expects serious damage nearby.' }[q.alert];
+      if (dmg) add(dmg);
+      if (day.length > 1) add(` ${day.length - 1} smaller ${day.length === 2 ? 'quake' : 'quakes'} we may have felt came in the same day.`);
+    } else {
+      status.className = 'status';
+      badge.className = 'badge quiet';
+      badge.style.background = '';
+      badge.innerHTML = '<b>Quiet</b>';
+      head.textContent = 'Nothing we’d feel in the past day.';
+      if (felt.length) {
+        const q = felt[0];
+        add('The last one we likely felt was magnitude '); add(q.mag.toFixed(1), true); add(', '); add(`${q.km} km`, true); add(` away, ${shortPlace(q.place)}, ${when(q.t)}.`);
+      } else add('Nothing we’d likely feel in the past 30 days either.');
+    }
+  }
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, parent) => { const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.append(n); return n; };
+
+  function drawMap(felt) {
+    const box = $('map');
+    box.replaceChildren();
+    const S = Math.max(300, Math.min(560, box.clientWidth || 560)), c = S / 2, pad = 30;
+    const R = Math.max(35, Math.max(0, ...felt.map((q) => q.km)) * 1.2);
+    const k = (c - pad) / R;
+    const X = (e) => c + e * k, Y = (n) => c - n * k;
+    const step = R > 120 ? 50 : R > 60 ? 20 : 10;
+    const strongest = felt.length ? felt.reduce((a, b) => (b.mag > a.mag ? b : a)) : null;
+    const svg = el('svg', { viewBox: `0 0 ${S} ${S}`, role: 'img', 'aria-label': felt.length ? `Map with home in the center and ${felt.length} quakes we likely felt in the past 30 days. The strongest was magnitude ${strongest.mag.toFixed(1)}, ${strongest.km} km away.` : 'Map with home in the center. No quakes we would likely feel in the past 30 days.' }, box);
+
+    for (let r = step; r <= R; r += step) {
+      el('circle', { class: 'ring', cx: c, cy: c, r: r * k }, svg);
+      el('text', { class: 'ringlabel', x: c - r * k * 0.707 - 3, y: c - r * k * 0.707 - 3, 'text-anchor': 'end' }, svg).textContent = `${r} km`;
+    }
+    for (const [name, lat, lon] of PLACES) {
+      const p = toKm(lat, lon);
+      if (Math.hypot(p.east, p.north) > R * 0.93) continue;
+      el('circle', { class: 'placedot', cx: X(p.east), cy: Y(p.north), r: 2.5 }, svg);
+      el('text', { class: 'place', x: X(p.east), y: Y(p.north) + 15, 'text-anchor': 'middle' }, svg).textContent = name;
+    }
+    el('path', { class: 'home', d: 'M0,-9 L8,6 L-8,6 Z', transform: `translate(${c},${c})` }, svg);
+    el('text', { class: 'homelabel', x: c, y: c - 14, 'text-anchor': 'middle' }, svg).textContent = 'Home';
+
+    const tip = document.createElement('div');
+    tip.className = 'tip';
+    tip.hidden = true;
+    box.append(tip);
+
+    const radius = (m) => 5 + (m - 2) * 5;
+    for (const q of [...felt].sort((a, b) => a.mag - b.mag || a.t - b.t)) {
+      const dot = el('circle', { class: 'dot', cx: X(q.east), cy: Y(q.north), r: radius(q.mag), tabindex: 0, 'aria-label': `Magnitude ${q.mag.toFixed(1)}, ${q.km} km away, ${when(q.t)}` }, svg);
+      dot.style.fill = color(q.mag);
+      dot.style.fillOpacity = fresh(q.t) ? 0.9 : 0.35;
+      const show = () => {
+        tip.replaceChildren();
+        const a = document.createElement('strong'); a.textContent = `Magnitude ${q.mag.toFixed(1)}, ${q.km} km away`;
+        const b = document.createElement('span'); b.textContent = `${shortPlace(q.place)}, ${when(q.t)}`;
+        tip.append(a, b);
+        tip.hidden = false;
+        const s = box.clientWidth / S, x = X(q.east) * s, y = Y(q.north) * s;
+        tip.style.left = `${Math.min(Math.max(0, x - tip.offsetWidth / 2), box.clientWidth - tip.offsetWidth)}px`;
+        tip.style.top = `${Math.max(0, y - tip.offsetHeight - 14)}px`;
+      };
+      dot.addEventListener('pointerenter', show);
+      dot.addEventListener('focus', show);
+      dot.addEventListener('pointerleave', () => { tip.hidden = true; });
+      dot.addEventListener('blur', () => { tip.hidden = true; });
+    }
+    if (strongest) {
+      const x = X(strongest.east), y = Y(strongest.north), r = radius(strongest.mag), right = x > c;
+      el('text', { class: 'qlabel', x: right ? x - r - 6 : x + r + 6, y: y + 5, 'text-anchor': right ? 'end' : 'start' }, svg).textContent = `M${strongest.mag.toFixed(1)}`;
+    }
+  }
+
+  function drawList(felt) {
+    const ul = $('list');
+    ul.replaceChildren();
+    if (!felt.length) {
+      const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Nothing we would likely feel in the past 30 days.'; ul.append(li); return;
+    }
+    for (const q of felt) {
+      const li = document.createElement('li');
+      const mag = document.createElement('span');
+      mag.className = 'mag'; mag.style.background = color(q.mag); mag.textContent = q.mag.toFixed(1);
+      if (!fresh(q.t)) mag.style.opacity = '0.6';
+      const where = document.createElement('div'); where.className = 'where';
+      const name = document.createElement(/^https:\/\//.test(q.url || '') ? 'a' : 'b');
+      if (name.tagName === 'A') { name.href = q.url; name.target = '_blank'; name.rel = 'noopener'; }
+      name.textContent = shortPlace(q.place);
+      const t = document.createElement('span'); t.textContent = when(q.t);
+      where.append(name, t);
+      const km = document.createElement('span'); km.className = 'km'; km.textContent = `${q.km} km`;
+      li.append(mag, where, km);
+      ul.append(li);
+    }
+  }
+
+  // ---- When to check: on open, on Refresh, every minute while visible, and when you come back to the tab ----
+  $('refresh').addEventListener('click', () => load({ force: true }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  setInterval(() => { if (!document.hidden) load(); }, MIN_INTERVAL_MS);
+  setInterval(() => { if (lastData && !document.hidden) render(lastData); }, 30000); // keep "x minutes ago" text current
+  let resizeTimer;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => lastData && render(lastData), 150); });
+  load();
+})();
+</script>
+</body>
+</html>
